@@ -575,41 +575,171 @@ function fit(){var vs=viewSize();lastFitW=vs.w;lastFitH=vs.h;
  stage.style.paddingTop='0px';stage.style.paddingBottom=r.b+'px';
  stage.style.paddingLeft='0px';stage.style.paddingRight='0px';
  drawKey='';backdropKey='';}
-/* Backdrop: continue the plate's own edge texture into the extension
-   past the art (wall above/below/side of the capacitor, metal plate
-   around the Time Circuits, plain black for menu/splash, whose
-   art already sits on black). Cached at canvas resolution; a frame
-   is one blit plus the art. */
-var backdropCanvas=null;
-function strip(g,n,sx,sy,sw,sh,dx,dy,dw,dh){
- if(dw<=0.5||dh<=0.5)return;var im=IMG[n];
- if(im&&im.complete&&im.naturalWidth)g.drawImage(im,sx,sy,sw,sh,dx,dy,dw,dh);}
-function drawBackdropInto(g,kind,v){
- g.fillStyle=kind==='flux'?'#161616':kind==='tc'?'#101010':'#000';
+/* Backdrop: the scene continued past the art, never the art
+   stretched. The old version stretched a 48px strip of wall over
+   the whole top extension (a straight seam where the strip's
+   bottom row met the art's top row) and stretched the controls
+   plate's bottom 48px over the bottom extension - which contained
+   the speedometer's HOLD TO 88 label and screws, blown up into a
+   giant deformed duplicate. Now:
+   - above/beside the capacitor: the dark metal wall continued -
+     a gradient matched to the plate's own top-edge brightness
+     (~60 grey at the seam, darkening upward), the wall's own
+     texture at low alpha mirrored so it meets the seam in phase,
+     a soft glow around the bulb dome, fine grain, vignette.
+   - below/beside the controls: the plain brushed-metal counter
+     continued at native scale, tiled from a clean patch of the
+     plate itself (x380-740/y185-335: no text, no screws, no
+     gauges), with the plate's bottom edge casting a soft shadow
+     onto it and the metal falling off into darkness downward.
+   - Time Circuits: the dark wall around the panel continued.
+   - Menu: the night-blue scene continued, black at the top.
+   The art itself is never cropped, stretched or duplicated.
+   Cached at canvas resolution; a frame is one blit plus the art. */
+var backdropCanvas=null,tileCache={},noiseTile=null;
+function mirrorTile(n,sx,sy,sw,sh){
+ var key=n+'|'+sx+','+sy+','+sw+','+sh;
+ if(tileCache[key])return tileCache[key];
+ if(!imgReady(n))return null;
+ var c=document.createElement('canvas');c.width=sw*2;c.height=sh*2;
+ var g=c.getContext('2d'),im=IMG[n];
+ g.drawImage(im,sx,sy,sw,sh,0,0,sw,sh);
+ g.save();g.translate(sw*2,0);g.scale(-1,1);
+ g.drawImage(im,sx,sy,sw,sh,0,0,sw,sh);g.restore();
+ g.save();g.translate(0,sh*2);g.scale(1,-1);
+ g.drawImage(im,sx,sy,sw,sh,0,0,sw,sh);g.restore();
+ g.save();g.translate(sw*2,sh*2);g.scale(-1,-1);
+ g.drawImage(im,sx,sy,sw,sh,0,0,sw,sh);g.restore();
+ tileCache[key]=c;return c;
+}
+function fillTile(g,tile,x,y,w,h,ax,ay){
+ if(!tile||w<=0||h<=0)return;
+ g.save();g.beginPath();g.rect(x,y,w,h);g.clip();
+ var tw=tile.width,th=tile.height;
+ var x0=ax-Math.ceil((ax-x)/tw)*tw,y0=ay-Math.ceil((ay-y)/th)*th;
+ for(var yy=y0;yy<y+h;yy+=th)for(var xx=x0;xx<x+w;xx+=tw)
+  g.drawImage(tile,xx,yy);
+ g.restore();
+}
+function getNoiseTile(){
+ if(noiseTile)return noiseTile;
+ var c=document.createElement('canvas');c.width=c.height=256;
+ var g=c.getContext('2d'),id=g.createImageData(256,256),seed=1234567;
+ for(var i=0;i<id.data.length;i+=4){
+  seed=(seed*1103515245+12345)&0x7fffffff;
+  var v=seed%256;
+  id.data[i]=id.data[i+1]=id.data[i+2]=v>127?255:0;
+  id.data[i+3]=Math.abs(v-128)/10;
+ }
+ g.putImageData(id,0,0);noiseTile=c;return c;
+}
+/* Linear gradient whose stops are given in absolute design
+   coordinates along the axis, so the falloff is anchored to the
+   art's edges no matter how tall/wide the extension is. */
+function absGrad(g,x0,y0,x1,y1,stops){
+ var gr=g.createLinearGradient(x0,y0,x1,y1);
+ var horiz=Math.abs(x1-x0)>Math.abs(y1-y0);
+ var a=horiz?x0:y0,b=horiz?x1:y1;
+ stops.forEach(function(s){
+  var p=(s[0]-a)/(b-a);p=Math.max(0,Math.min(1,p));
+  gr.addColorStop(p,s[1]);});
+ return gr;
+}
+function sideVignette(g,v,left,right,alpha){
+ /* Darken only past the art's left/right edges. */
+ g.fillStyle=absGrad(g,left-620,0,right+620,0,[
+  [left-620,'rgba(0,0,0,'+alpha+')'],[left,'rgba(0,0,0,0)'],
+  [right,'rgba(0,0,0,0)'],[right+620,'rgba(0,0,0,'+alpha+')']]);
  g.fillRect(v.x,v.y,v.w,v.h);
+}
+function drawBackdropInto(g,kind,v){
  if(kind==='flux'){
-  /* Wall down to the metal plate's top edge (controls local y170);
-     above that the controls plate is transparent at the sides and
-     would leave a black band in the extension. */
   var midY=FLUX_CY+170,bot=v.y+v.h;
-  strip(g,'main_bkndplate',0,0,48,1033,v.x,v.y,-v.x,midY-v.y);
-  strip(g,'main_controlsplate',0,170,48,170,v.x,midY,-v.x,bot-midY);
-  strip(g,'main_bkndplate',720,0,48,1033,768,v.y,v.x+v.w-768,midY-v.y);
-  strip(g,'main_controlsplate',720,170,48,170,768,midY,v.x+v.w-768,bot-midY);
-  /* Wall-only segment left of the bulb dome: stretching the full
-     top strip dragged the dome into a fin above the capacitor. */
-  strip(g,'main_bkndplate',24,0,160,48,0,v.y,768,-v.y);
-  strip(g,'main_controlsplate',0,292,768,48,0,FLUX_H,768,bot-FLUX_H);
+  /* Wall: brightness matched to the back plate's top edge at y=0
+     and to its dark lower wall, darkening away from the art. */
+  g.fillStyle=absGrad(g,0,-460,0,1180,[
+   [-460,'#141414'],[-160,'#2c2c2b'],[0,'#3d3d3c'],
+   [170,'#484846'],[620,'#333332'],[940,'#242424'],[1180,'#1b1b1b']]);
+  g.fillRect(v.x,v.y,v.w,v.h);
+  /* The wall's own texture (clean patch left of the dome), faint
+     and mirrored in phase with the seam - grain and scratches,
+     no repeated feature, nothing stretched. */
+  /* Patch stops at y108: below that a faint horizontal line in
+     the plate (the box's shadow) repeated as pill-shaped streaks
+     across the top extension. */
+  var wall=mirrorTile('main_bkndplate',10,4,230,104);
+  if(wall){g.globalAlpha=.14;
+   fillTile(g,wall,v.x,v.y,v.w,Math.min(v.h,midY-v.y),10,4);
+   g.globalAlpha=1;}
+  /* Soft light around the bulb dome, fading up the wall. */
+  var glow=g.createRadialGradient(384,150,30,384,150,720);
+  glow.addColorStop(0,'rgba(205,210,215,.13)');
+  glow.addColorStop(1,'rgba(205,210,215,0)');
+  g.fillStyle=glow;g.fillRect(v.x,v.y,v.w,v.h);
+  g.globalAlpha=.55;fillTile(g,getNoiseTile(),v.x,v.y,v.w,v.h,0,0);
+  g.globalAlpha=1;
+  /* Feather into the seam so no straight line can form. */
+  if(v.y<0){g.fillStyle=absGrad(g,0,-130,0,0,[
+    [-130,'rgba(0,0,0,.20)'],[0,'rgba(0,0,0,0)']]);
+   g.fillRect(v.x,v.y,v.w,-v.y);}
+  sideVignette(g,v,0,768,.62);
+  /* Brushed-metal counter from its top edge (controls local
+     y170) to the bottom of the screen, at native scale. */
+  if(bot>midY){
+   g.save();g.beginPath();g.rect(v.x,midY,v.w,bot-midY);g.clip();
+   g.fillStyle='#686868';g.fillRect(v.x,midY,v.w,bot-midY);
+   var metal=mirrorTile('main_controlsplate',380,185,360,150);
+   fillTile(g,metal,v.x,midY,v.w,bot-midY,380,FLUX_CY+155);
+   /* Top-edge highlight, the plate's shadow just below its
+      bottom edge, then the metal receding into darkness. */
+   g.fillStyle=absGrad(g,0,midY,0,FLUX_H+380,[
+    [midY,'rgba(255,255,255,.12)'],[midY+30,'rgba(0,0,0,.05)'],
+    [FLUX_H-8,'rgba(0,0,0,.10)'],[FLUX_H+3,'rgba(0,0,0,.54)'],
+    [FLUX_H+52,'rgba(0,0,0,.20)'],[FLUX_H+160,'rgba(0,0,0,.50)'],
+    [FLUX_H+330,'rgba(0,0,0,.80)'],[FLUX_H+380,'rgba(0,0,0,.86)']]);
+   g.fillRect(v.x,midY,v.w,bot-midY);
+   g.globalAlpha=.3;
+   fillTile(g,getNoiseTile(),v.x,midY,v.w,bot-midY,0,0);
+   g.globalAlpha=1;
+   g.restore();
+   sideVignette(g,{x:v.x,y:midY,w:v.w,h:bot-midY},0,768,.55);
+  }
  }else if(kind==='tc'){
-  var bot2=v.y+v.h;
-  strip(g,'timecircuits_bkndplate',0,0,48,768,v.x,v.y,-v.x,v.h);
-  strip(g,'timecircuits_bkndplate',1092,0,48,768,1140,v.y,v.x+v.w-1140,v.h);
-  strip(g,'timecircuits_bkndplate',0,0,1140,48,0,v.y,1140,-v.y);
-  strip(g,'timecircuits_bkndplate',0,720,1140,48,0,768,1140,bot2-768);
+  var rg=g.createRadialGradient(570,384,80,570,384,980);
+  rg.addColorStop(0,'#1e1e1e');rg.addColorStop(.55,'#121212');
+  rg.addColorStop(1,'#040404');
+  g.fillStyle=rg;g.fillRect(v.x,v.y,v.w,v.h);
+  g.globalAlpha=.45;fillTile(g,getNoiseTile(),v.x,v.y,v.w,v.h,0,0);
+  g.globalAlpha=1;
+  sideVignette(g,v,0,1140,.6);
+  g.fillStyle=absGrad(g,0,-520,0,1288,[
+   [-520,'rgba(0,0,0,.62)'],[0,'rgba(0,0,0,0)'],
+   [768,'rgba(0,0,0,0)'],[1288,'rgba(0,0,0,.62)']]);
+  g.fillRect(v.x,v.y,v.w,v.h);
+ }else if(kind==='menu'){
+  g.fillStyle=absGrad(g,0,-320,0,1320,[
+   [-320,'#000000'],[120,'#01030f'],[430,'#04102e'],
+   [720,'#071544'],[962,'#050a24'],[1320,'#000000']]);
+  g.fillRect(v.x,v.y,v.w,v.h);
+  var mg=g.createRadialGradient(321,700,40,321,700,760);
+  mg.addColorStop(0,'rgba(70,110,220,.16)');
+  mg.addColorStop(1,'rgba(70,110,220,0)');
+  g.fillStyle=mg;g.fillRect(v.x,v.y,v.w,v.h);
+  /* Flame light spilling onto the road below the art - light
+     only, the flames themselves are never duplicated. */
+  var fg=g.createRadialGradient(440,970,20,440,970,460);
+  fg.addColorStop(0,'rgba(255,140,40,.13)');
+  fg.addColorStop(1,'rgba(255,140,40,0)');
+  g.fillStyle=fg;g.fillRect(v.x,v.y,v.w,v.h);
+  g.globalAlpha=.35;fillTile(g,getNoiseTile(),v.x,v.y,v.w,v.h,0,0);
+  g.globalAlpha=1;
+  sideVignette(g,v,0,642,.65);
+ }else{
+  g.fillStyle='#000';g.fillRect(v.x,v.y,v.w,v.h);
  }
 }
 function ensureBackdrop(){
- var kind=(scr==='flux'||scr==='tc')?scr:'black';
+ var kind=(scr==='flux'||scr==='tc'||scr==='menu')?scr:'black';
  var key=kind+'|'+(tcRotated?physDir:0)+'|'+cv.width+'x'+cv.height+'|'+
   (imgReady('main_bkndplate')?1:0)+(imgReady('main_controlsplate')?1:0)+
   (imgReady('timecircuits_bkndplate')?1:0);
@@ -802,7 +932,8 @@ function drawMenu(t){
 }
 function drawFlux(t){
  var cy=FLUX_CY,part=S.part;
- ctx.fillStyle='#161616';ctx.fillRect(0,0,W,H);
+ /* No opaque fill: the backdrop (wall + counter) shows through
+    the plates' transparent gaps, so the scene is one piece. */
  var gauge='main_gauge_'+(part===1?'plutonium':part===2?'mrfusion':'presto');
  var back=makeLayer('fluxBack'+part,768,FLUX_H,
   ['main_bkndplate','main_controlsplate',gauge].concat(part!==3?['reload_label']:[]),

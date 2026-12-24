@@ -357,8 +357,8 @@ var alarmFlashT=-99999,alarmArmFlashT=-99999;
    bursting at the Presto needle's colour markers (green 17,
    yellow 47, red 78). [seconds holding, MPH] */
 var ACCEL={
- 1:[[0,0],[0.5,6],[1,11],[1.5,18],[2,24],[2.5,32],[3,39],[3.5,47],[4,54],[4.5,62],[5,70],[5.5,78],[6,86],[6.5,88]],
- 2:[[0,0],[1,6],[2,15],[3,33],[4,56],[5,75],[6,88]],
+ 1:[[0,0],[0.56,6],[1.11,11],[1.67,18],[2.22,24],[2.78,32],[3.33,39],[3.89,47],[4.44,54],[5,62],[5.55,70],[6.11,78],[6.66,86],[7.22,88]],
+ 2:[[0,0],[1.08,6],[2.16,15],[3.24,33],[4.32,56],[5.4,75],[6.48,88]],
  3:[[0,0],[2.25,2],[4.51,4],[6.76,9],[9.01,14],[11.27,18],[13.52,24],[15.77,29],[18.03,34],[20.28,39],[22.53,44],[24.79,50],[27.04,55],[29.29,61],[31.55,66],[33.8,72],[36.05,78],[38.31,83],[40.56,88]]};
 function speedAt(part,t){var tab=ACCEL[part];
  if(t<=0)return 0;
@@ -1301,7 +1301,7 @@ function drawFlux(t){
     layer order (_smoke added after _sparks, under the flash). */
  if(part===3)drawSmoke();
  /* lightning + sparks in bursts near 88 and through the travel hold */
- var burst=(speed>70&&!traveling)||(traveling===1&&travelT<5.45);
+ var burst=(speed>=87&&!traveling)||(traveling===1&&travelT<5.45);
  if(burst&&(t%620)<430){
   var sp=1+Math.floor(t/90)%3,sf=1+Math.floor(t/65)%8;
   ctx.globalAlpha=.95;draw('main_spark'+sp+'_'+sf,0,topY+60,768,1032);ctx.globalAlpha=1;

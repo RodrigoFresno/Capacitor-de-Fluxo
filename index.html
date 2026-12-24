@@ -23,11 +23,14 @@ canvas{display:block;background:#000;touch-action:none}
    draws the same splash and this layer is removed once it has. */
 #bootSplash{position:fixed;inset:0;background:#000;z-index:5;pointer-events:none;overflow:hidden}
 #bootSplash img{position:absolute;left:50%;width:min(118vw,calc(100lvh*.94));transform:translateX(-50%);display:block}
-#bootSplash img.top{top:max(env(safe-area-inset-top,0px),8px);clip-path:inset(0 0 64% 0)}
+/* Logo clear of the status-bar blur: its lettering starts ~7.3% of
+   the image width down, so the image top sits just under the safe
+   area and the lettering itself lands well below the clock. */
+#bootSplash img.top{top:max(18px,calc(env(safe-area-inset-top,0px) - 8px));clip-path:inset(0 0 64% 0)}
 /* Pocket Paradox larger and toward the middle, matching drawSplash:
    the full image scaled up, clipped to the Pocket band (source
-   x340-940/y1010-1210 of 1280x1600), its centre at 58% of height. */
-#bootSplash img.pocket{width:min(154vw,calc(100lvh*1.25));top:calc(100lvh*.58 - min(133.6vw,100lvh*1.085));clip-path:inset(63.1% 26.6% 24.4% 26.6%)}
+   x340-940/y1010-1210 of 1280x1600), its centre at 61% of height. */
+#bootSplash img.pocket{width:min(154vw,calc(100lvh*1.25));top:calc(100lvh*.61 - min(133.6vw,100lvh*1.085));clip-path:inset(63.1% 26.6% 24.4% 26.6%)}
 #bootSplash img.bot{bottom:calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 8px);clip-path:inset(77.5% 0 0 0)}
 .panel{position:fixed;inset:0;background:#01032c;overflow-y:auto;-webkit-overflow-scrolling:touch;display:none;z-index:20;padding-bottom:calc(24px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 .panel.open{display:block}
@@ -697,20 +700,31 @@ function fit(){var vs=viewSize();lastFitW=vs.w;lastFitH=vs.h;
    small in the middle with extension above and below. */
 function menuLayout(){
  var extra=Math.max(0,VIS.h-962),bot=VIS.y+VIS.h;
- if(extra<40)return{logoY:0,partsY:0,extrasY:526,aboutY:611,
+ if(extra<40)return{logoX:0,logoY:0,logoW:642,logoH:962,partsY:0,extrasY:526,aboutY:611,
   delX:-64,delY:356,delW:770,delH:606,setX:502,setY:822};
  var delW=Math.max(770,VIS.w*1.24),delH=delW*606/770;
- return{logoY:VIS.y-32,
-  partsY:VIS.y+VIS.h*0.335-400,
-  extrasY:VIS.y+VIS.h*0.335+128,
-  aboutY:VIS.y+VIS.h*0.335+213,
+ /* Logo a little smaller (90%) and lower, so the lettering (sprite
+    content y47.5-350.5) starts ~88 design px below the top of the
+    glass - clear of the clock/notch blur, black scene continuing
+    above it - and still ends just above the Part cards. The rest
+    of the menu does not move. */
+ /* Cards/Extras/About keep their standalone distance from the top
+    even when a shell reserve shortens the visible height, so the
+    lowered logo never overlaps the Part III card. */
+ var spread=Math.max(439,VIS.h*0.335);
+ return{logoX:32,logoY:VIS.y+45,logoW:578,logoH:866,
+  partsY:VIS.y+spread-400,
+  extrasY:VIS.y+spread+128,
+  aboutY:VIS.y+spread+213,
   delX:(642-delW)/2,delY:bot-delH,delW:delW,delH:delH,
   setX:VIS.x+VIS.w-142,setY:bot-152};
 }
 function fluxLayout(){
  var extra=Math.max(0,VIS.h-FLUX_H),bot=VIS.y+VIS.h;
  if(extra<40)return{topY:0,cy:FLUX_CY};
- return{topY:VIS.y+Math.min(96,extra*0.22),cy:bot-340};
+ /* Capacitor a little lower on the wall (controls stay anchored at
+    the bottom); the wall continues above and below it, see backdrop. */
+ return{topY:VIS.y+Math.min(130,extra*0.34),cy:bot-340};
 }
 /* Backdrop: the scene continued past the art, never the art
    stretched. The old version stretched a 48px strip of wall over
@@ -839,6 +853,21 @@ function drawBackdropInto(g,kind,v){
     g.globalAlpha=1;}
    g.globalAlpha=.35;
    fillTile(g,getNoiseTile(),v.x,v.y,v.w,topY-v.y,0,0);
+   g.globalAlpha=1;
+  }
+  /* Same wall continued BELOW the plate, down to the counter: the
+     plate's bottom row tone (#31312f under the same texture/grain
+     at the same phase) instead of the darker base gradient, which
+     showed as a straight seam where the art ended. The wall behind
+     the capacitor now runs unbroken above and below it. */
+  var plateBotY=topY+1033;
+  if(midY>plateBotY){
+   g.fillStyle='#31312f';g.fillRect(v.x,plateBotY,v.w,midY-plateBotY);
+   if(wall){g.globalAlpha=.22;
+    fillTile(g,wall,v.x,plateBotY,v.w,midY-plateBotY,10,topY+4);
+    g.globalAlpha=1;}
+   g.globalAlpha=.35;
+   fillTile(g,getNoiseTile(),v.x,plateBotY,v.w,midY-plateBotY,0,0);
    g.globalAlpha=1;
   }
   sideVignette(g,v,0,768,.62);
@@ -1128,14 +1157,15 @@ function drawSplash(t){
   var iw=splashImg.naturalWidth,ih=splashImg.naturalHeight;
   var w=Math.min(VIS.w*1.16,VIS.h*0.94),h=w*ih/iw,x=321-w/2;
   var topH=h*0.36,botH=h*0.225,botY=VIS.y+VIS.h-botH-30;
-  ctx.drawImage(splashImg,0,0,iw,ih*0.36,x,VIS.y+26,w,topH);
+  /* Logo lowered clear of the clock/notch blur, black above it. */
+  ctx.drawImage(splashImg,0,0,iw,ih*0.36,x,VIS.y+64,w,topH);
   /* Pocket Paradox toward the middle of the screen and a little
      bigger than its size in the plate (crop x340-940/y1010-1210,
      drawn ~30% wider than the plate scale), centred between the
      logo and the Universal block. */
   var pkW=Math.min(w*0.62,VIS.w*0.92),pkH=pkW*200/600;
-  var pkCY=VIS.y+VIS.h*0.58;
-  pkCY=Math.max(VIS.y+26+topH+pkH/2+10,Math.min(botY-pkH/2-10,pkCY));
+  var pkCY=VIS.y+VIS.h*0.61;
+  pkCY=Math.max(VIS.y+64+topH+pkH/2+10,Math.min(botY-pkH/2-10,pkCY));
   ctx.drawImage(splashImg,340,1010,600,200,321-pkW/2,pkCY-pkH/2,pkW,pkH);
   ctx.drawImage(splashImg,0,ih*0.775,iw,ih*0.225,x,botY,w,botH);}
  else{ctx.textAlign='center';ctx.fillStyle='#8a8a8a';
@@ -1171,7 +1201,7 @@ function drawMenu(t){
     g.fillStyle=fr;g.fillRect(L.delW*0.93,0,L.delW*0.07,L.delH);});
   if(dc)ctx.drawImage(dc,L.delX,L.delY,L.delW,L.delH);
   else draw('menu_main_delorean',L.delX,L.delY,L.delW,L.delH);}
- draw('menu_main_logo',0,L.logoY);
+ draw('menu_main_logo',L.logoX,L.logoY,L.logoW,L.logoH);
  ['part1','part2','part3'].forEach(function(k){draw('menu_main_'+k,0,L.partsY);});
  draw('menu_main_extras',0,L.extrasY-526);
  draw('menu_main_about',0,L.aboutY-611);

@@ -8,7 +8,7 @@
    Fix: code (navigation/index, sprites-*.js, manifest) is
    NETWORK-FIRST with no-cache revalidation and cache only as an
    offline fallback; static art is cache-first; sounds bypass. */
-const CACHE = 'flux-capacitor-v5';
+const CACHE = 'flux-capacitor-v6';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

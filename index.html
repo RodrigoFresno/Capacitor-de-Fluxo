@@ -2248,7 +2248,7 @@ function toggleGlitch(){
  if(glitch)play('timecircuits_glitch');else play('timecircuits_refresh');
  if(S.settings.vibration&&navigator.vibrate)navigator.vibrate(80);
 }
-var lastShake=0,shakeArmed=true;
+var lastShake=0,shakeArmed=true,shakePeaks=[],shakePeakLatched=false,shakeQuietSince=0;
 /* iOS gates BOTH sensor streams behind a permission prompt that must
    be requested from a user gesture, and Rodrigo's shake did nothing
    because the prompt never appeared (v11: no prompt, and current iOS
@@ -2318,14 +2318,44 @@ window.addEventListener('devicemotion',function(e){
  var rr=e.rotationRate,rotMag=(!hasAcc&&hasRot)?
   Math.sqrt(rr.alpha*rr.alpha+rr.beta*rr.beta+rr.gamma*rr.gamma):0;
  var now=Date.now();
- /* Hysteresis: one shake = one toggle. The detector re-arms only
+ /* A real, intentional shake only (Rodrigo: at mag>17/accMag>8
+    just picking the phone up or turning it fired the glitch, and
+    that kills the joke). Thresholds sit between that too-sensitive
+    pair and the old violent mag>21/accMag>12, AND one isolated
+    spike is not enough: a shake is ida e volta, so it takes two
+    strong peaks (with a dip between them) inside ~700ms - or one
+    unmistakably violent peak. Picking up / turning / a bump on
+    the table stays under the threshold or peaks only once.
+    Hysteresis: one shake = one toggle. The detector re-arms only
     once the phone settles, so the tail of the same shake cannot
-    toggle it back. Thresholds a normal firm shake reaches: the
-    old mag>21/accMag>12 still needed a violent one on his iPhone
-    (gravity alone is ~9.8, resting mag ~9.8, weak wobble ~12). */
- if(mag<13.5&&accMag<3&&rotMag<80)shakeArmed=true;
- if(shakeArmed&&(mag>17||accMag>8||rotMag>250)&&now-lastShake>1000){
-  shakeArmed=false;lastShake=now;toggleGlitch();}
+    toggle it back; cooldown 1.2s on top. */
+ /* Settling re-arms, but only after ~350ms of CONTINUOUS quiet:
+    the dip between ida and volta passes through these same quiet
+    values for an instant, and re-arming there would let the tail
+    of one shake count as a second shake. Settling also must NOT
+    clear shakePeaks (same dip would erase the first peak before
+    the second arrives); peaks expire by the 700ms window. */
+ if(mag<13.5&&accMag<3&&rotMag<80){
+  if(!shakeQuietSince)shakeQuietSince=now;
+  if(now-shakeQuietSince>=350){shakeArmed=true;shakePeakLatched=false;}
+ }else shakeQuietSince=0;
+ var strong=(mag>20||accMag>11||rotMag>320);
+ if(shakeArmed&&now-lastShake>1200){
+  if(mag>26||accMag>16||rotMag>450){
+   shakeArmed=false;shakePeaks=[];shakePeakLatched=false;
+   lastShake=now;toggleGlitch();
+  }else if(strong&&!shakePeakLatched){
+   shakePeakLatched=true;
+   shakePeaks.push(now);
+   shakePeaks=shakePeaks.filter(function(t){return now-t<=700;});
+   if(shakePeaks.length>=2){
+    shakeArmed=false;shakePeaks=[];shakePeakLatched=false;
+    lastShake=now;toggleGlitch();}
+  }
+ }
+ /* Dip between the ida and the volta: only then can the next
+    strong peak count as the second half of the shake. */
+ if(!strong&&mag<16&&accMag<7&&rotMag<180)shakePeakLatched=false;
 });
 
 /* ---------- destination arrival ---------- */

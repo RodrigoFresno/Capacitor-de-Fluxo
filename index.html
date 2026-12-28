@@ -1059,7 +1059,7 @@ var landscapeMQ={matches:false};
 try{landscapeMQ=window.matchMedia('(orientation: landscape)');}catch(e){}
 function coarsePointer(){try{return window.matchMedia('(pointer: coarse)').matches;}catch(e){return false;}}
 function isLandscape(){var vs=viewSize();return vs.w>vs.h;}
-function landNow(){return physLand||isLandscape();}
+function landNow(){return isLandscape();}
 function syncOrientation(){
  var land=landNow();
  if(!land)tcSuppressed=false;

@@ -2319,16 +2319,18 @@ window.addEventListener('devicemotion',function(e){
   Math.sqrt(rr.alpha*rr.alpha+rr.beta*rr.beta+rr.gamma*rr.gamma):0;
  var now=Date.now();
  /* A real, intentional shake only (Rodrigo: at mag>17/accMag>8
-    just picking the phone up or turning it fired the glitch, and
-    that kills the joke). Thresholds sit between that too-sensitive
-    pair and the old violent mag>21/accMag>12, AND one isolated
-    spike is not enough: a shake is ida e volta, so it takes two
-    strong peaks (with a dip between them) inside ~700ms - or one
-    unmistakably violent peak. Picking up / turning / a bump on
-    the table stays under the threshold or peaks only once.
-    Hysteresis: one shake = one toggle. The detector re-arms only
-    once the phone settles, so the tail of the same shake cannot
-    toggle it back; cooldown 1.2s on top. */
+    just picking the phone up fired the glitch, and even the v16
+    mag>20/accMag>11 pair was still "sensivel dmais" on his
+    iPhone). Thresholds are now high - strong is mag>24 /
+    accMag>14 (rotMag scaled with them) - AND one isolated spike
+    is not enough: a shake is ida e volta, so it takes two strong
+    peaks (with a dip between them) inside ~700ms, or one
+    unmistakably violent peak above mag>32. Picking up, turning,
+    walking with the phone or normal swinging stays under the
+    threshold or peaks only once; only a hard, deliberate shake
+    gets through. Hysteresis: one shake = one toggle. The
+    detector re-arms only after continuous quiet, so the tail of
+    the same shake cannot toggle it back; cooldown 1.2s on top. */
  /* Settling re-arms, but only after ~350ms of CONTINUOUS quiet:
     the dip between ida and volta passes through these same quiet
     values for an instant, and re-arming there would let the tail
@@ -2339,9 +2341,9 @@ window.addEventListener('devicemotion',function(e){
   if(!shakeQuietSince)shakeQuietSince=now;
   if(now-shakeQuietSince>=350){shakeArmed=true;shakePeakLatched=false;}
  }else shakeQuietSince=0;
- var strong=(mag>20||accMag>11||rotMag>320);
+ var strong=(mag>24||accMag>14||rotMag>400);
  if(shakeArmed&&now-lastShake>1200){
-  if(mag>26||accMag>16||rotMag>450){
+  if(mag>32||accMag>20||rotMag>560){
    shakeArmed=false;shakePeaks=[];shakePeakLatched=false;
    lastShake=now;toggleGlitch();
   }else if(strong&&!shakePeakLatched){

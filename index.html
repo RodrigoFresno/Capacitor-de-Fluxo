@@ -168,7 +168,7 @@ var DEFAULTS={part:1,
  dest:{m:10,d:21,y:2015,h:4,min:29,pm:true},
  departed:{m:10,d:26,y:1985,h:1,min:20,pm:false},
  presentOffset:null,
- alarm:{h:7,min:0,pm:false,enabled:false,sound:'alarm_docsclocks',last:null,snoozeUntil:0},
+ alarm:{h:7,min:0,pm:false,enabled:false,sound:'alarm_docsclocks',last:null,snoozeUntil:0,targetAt:0},
  settings:{vehicle:true,glitch:true,vibration:true,snooze:5,distance:100},
  plutoniumEmpty:false,mrfusionEmpty:false,
  lightning:{enabled:false,label:''}};
@@ -320,6 +320,18 @@ function playKeypadTone(name,vol){
 }
 function stopKey(k){if(playing[k]){playing[k].stop();delete playing[k];}
  Object.keys(pending).forEach(function(n){pending[n]=pending[n].filter(function(o){return o.key!==k;});});}
+/* Clean cut for a keyed sound: short gain fade, then stop, and
+   drop any still-queued start so it cannot ring after the cut. */
+function fadeOutKey(k,ms){
+ var h=playing[k];
+ Object.keys(pending).forEach(function(n){pending[n]=pending[n].filter(function(o){return o.key!==k;});});
+ if(!h)return;
+ if(playing[k]===h)delete playing[k];
+ if(AC){try{h.gain.gain.cancelScheduledValues(AC.currentTime);
+  h.gain.gain.setValueAtTime(h.gain.gain.value,AC.currentTime);
+  h.gain.gain.linearRampToValueAtTime(0,AC.currentTime+ms/1000);}catch(e){}}
+ setTimeout(function(){h.stop();},ms+40);
+}
 function vehicle(name,o){if(S.settings.vehicle)play(name,o);}
 /* Duck the flux hum under the vehicle sounds so the train/engine is
    not competing with (and seemingly sped up by) the loop + tick. */
@@ -346,16 +358,33 @@ function effectiveDest(){
 var speed=0,holding=false,traveling=0,travelT=0,pressed=null,pressAction=null;
 var smoke=[],lastTickMph=-1,alarmFiring=false,lastAlarmCheck='',lastTickAt=0;
 var alarmFlashT=-99999,alarmArmFlashT=-99999;
+/* Destination arrival (original behaviour, Rodrigo's tests): in
+   TIME CIRCUITS mode, when the clock reaches the programmed
+   DESTINATION (e.g. today +1 minute), lightning/flashes run over
+   the plate and a short time travel happens on its own - no
+   accelerating to 88. destArrivalAt is the armed instant (0 =
+   not armed); traveling===2 is that mini travel, with its own
+   travelT so it never interferes with the 88 MPH travel (=1). */
+var destArrivalAt=0,miniDestAt=0,miniDeparted=null,miniSwapped=false;
 /* Acceleration measured frame by frame from the reference videos
-   (Part I Short + full walkthrough): Part I ~6.5s to 88 almost
-   linear, Part II ~6s, Part III easeIn (the train: 2,4,9,14,24,39,
-   55,72,83,88). Part III times are the video curve stretched by
-   40.56/36 so the speed reaches 88 exactly as the natural, unsped
-   part3_accel.mp3 (40.56s) ends: in v7 the counter ran ~13% ahead
-   of the train sound, which is what sounded "accelerated", and the
-   sound was cut 4.5s early at the travel. Smoke zones stay by MPH,
-   bursting at the Presto needle's colour markers (green 17,
-   yellow 47, red 78). [seconds holding, MPH] */
+   (Part I Short + full walkthrough, re-measured 2026-12-23):
+   Part I digits 3,6,11,18,24,32,39,47,54,62,70,78,86,88 every
+   0.5s in the Short (88 at ~6.4s from 0) and the same ~14.5 MPH/s
+   almost-linear climb in the walkthrough (4,10,17,24,31,39,47,55,
+   62,70,78,86,88). Part II in the walkthrough is FASTER than
+   Part I: 1,10,20,30,41,51,62,74,85,88 every 0.5s, 0->88 in
+   ~4.6s. Part III easeIn (the train: 2,4,9,14,24,39,55,72,83,88
+   over ~36s of video).
+   The counter must also land on 88 exactly as the original accel
+   sound ends, never chopping it at the travel: Part III times are
+   the video curve stretched by 40.56/36 to part3_accel.mp3
+   (40.56s). At Rodrigo's report that Parts I/II felt too fast for
+   a car, the same sync now applies there: the measured curve
+   shapes stretched to part1_accel.mp3 (7.22s, was 6.5s) and
+   part2_accel.mp3 (6.48s, was 6.0s) - slower, car-like, and the
+   digits reach 88 as the engine sound finishes. Smoke zones stay
+   by MPH, bursting at the Presto needle's colour markers (green
+   17, yellow 47, red 78). [seconds holding, MPH] */
 var ACCEL={
  1:[[0,0],[0.56,6],[1.11,11],[1.67,18],[2.22,24],[2.78,32],[3.33,39],[3.89,47],[4.44,54],[5,62],[5.55,70],[6.11,78],[6.66,86],[7.22,88]],
  2:[[0,0],[1.08,6],[2.16,15],[3.24,33],[4.32,56],[5.4,75],[6.48,88]],
@@ -978,12 +1007,12 @@ function closePanelBack(){stopKey('alarmPreview');play('beep',{vol:.6});
  if(landNow()&&scr!=='tc')tcSuppressed=true;
  showPanel(null);refreshPanels();}
 document.querySelectorAll('[data-back]').forEach(function(b){b.addEventListener('click',function(){unlockAudio();closePanelBack();});});
-function goMenu(){scr='menu';emptyAlarmWanted=false;stopKey('emptyAlarm');setTimeout(preloadAudio,500);setTimeout(loadDeferred,900);setSize(642,962);stopKey('fluxloop');stopKey('hover');stopKey('accel');stopKey('nostart');stopKey('carstartup');stopKey('rev');stopKey('decel');duckFlux(.45);holding=false;speed=0;traveling=0;decelT=-1;clearSmoke();keypadOpen=false;showPanel(null);}
+function goMenu(){scr='menu';emptyAlarmWanted=false;stopKey('emptyAlarm');setTimeout(preloadAudio,500);setTimeout(loadDeferred,900);setSize(642,962);stopKey('fluxloop');stopKey('hover');stopKey('accel');stopKey('nostart');stopKey('carstartup');stopKey('rev');stopKey('decel');duckFlux(.45);holding=false;speed=0;if(traveling!==2)traveling=0;decelT=-1;clearSmoke();keypadOpen=false;showPanel(null);}
 function goFlux(){scr='flux';setSize(768,FLUX_H);holding=false;showPanel(null);
  setTimeout(loadDeferred,700);preloadAudio();
  play('main_fluxloop',{key:'fluxloop',loop:true,vol:fluxVol});
  if(S.part===2)vehicle('part2_hoverloop',{key:'hover',loop:true,vol:.5});else stopKey('hover');}
-function goPart(p){S.part=p;save();speed=0;traveling=0;clearSmoke();decelT=-1;holdT=0;
+function goPart(p){S.part=p;save();speed=0;if(traveling!==2)traveling=0;clearSmoke();decelT=-1;holdT=0;
  if(p===3)warmSmokeSprites();
  plutLevel=S.plutoniumEmpty?0:1;fusionLevel=S.mrfusionEmpty?0:1;
  tcSuppressed=false; /* tapping a Part is an explicit entry */
@@ -1136,10 +1165,25 @@ function flashAlpha(t){
  else if(t>=5.42&&t<5.80)a=Math.max(a,1-(t-5.42)/0.38);
  return Math.min(1,a);
 }
-function drawFlash(t){
- var a=flashAlpha(t);
+function drawFlash(t,rect){
+ var a=flashAlpha(t),r=rect||VIS;
  if(a>0.01){ctx.fillStyle='rgba(255,255,255,'+a+')';
-  ctx.fillRect(VIS.x,VIS.y,VIS.w,VIS.h);}
+  ctx.fillRect(r.x,r.y,r.w,r.h);}
+}
+/* Flash rect in Time Circuits plate coordinates. Inside drawTC
+   the context can be rotated (plate lying sideways in a portrait
+   viewport), so VIS - the portrait visible rect - landed as a
+   blinking square in the middle of the plate. The flash must
+   cover the whole visible plate: union of the plate itself
+   (0,0,1140,768) and the visible rect mapped into plate space
+   (rotated: VIS.h runs along the plate's width, VIS.w along
+   its height), so no flash edge ever falls inside the screen. */
+function tcFlashRect(){
+ var vx,vy,vw,vh;
+ if(tcRotated){vx=570-VIS.h/2;vy=384-VIS.w/2;vw=VIS.h;vh=VIS.w;}
+ else{vx=VIS.x;vy=VIS.y;vw=VIS.w;vh=VIS.h;}
+ var x=Math.min(0,vx),y=Math.min(0,vy);
+ return{x:x,y:y,w:Math.max(1140,vx+vw)-x,h:Math.max(768,vy+vh)-y};
 }
 /* ---------- drawing ---------- */
 function drawSplash(t){
@@ -1300,7 +1344,11 @@ function drawFlux(t){
  /* Part III smoke over the plate and gauges, as in the original
     layer order (_smoke added after _sparks, under the flash). */
  if(part===3)drawSmoke();
- /* lightning + sparks in bursts near 88 and through the travel hold */
+ /* Lightning + sparks only from 87 MPH into the travel hold, the
+    same in every Part: at >70 the Part III train spent ~7s under
+    lightning before 88 (Parts I/II cross 70->88 in ~1.3s, so it
+    read as "at 88" there). In the reference videos no lightning
+    shows at 70/78/85/86 - it starts with the travel itself. */
  var burst=(speed>=87&&!traveling)||(traveling===1&&travelT<5.45);
  if(burst&&(t%620)<430){
   var sp=1+Math.floor(t/90)%3,sf=1+Math.floor(t/65)%8;
@@ -1319,20 +1367,75 @@ function drawFlux(t){
 }
 var FIELDX={m:[113,300],d:[328,444],y:[477,704],h:[762,870],min:[910,1023]};
 var ROWY=[110,310,504];
+/* Digit seats template-matched against the unlit segments baked
+   into the plate (sprite '8' vs each row's ghost cells): cells at
+   month132 day332.5 year478.5 hour764.5 min916.5, pitch 56, tops
+   116/311.5/508. Sprite alpha starts ~x6/y4, so draw at cell-6
+   and dy 112/307/503. The previous seats sat 2-4px right and
+   ~3px low - visible as the ghost peeking out left/above. */
+var DIGITX={d:326,y:472,h:758,min:910};
 function drawRow(color,p,row,showSec,t){
- var y=ROWY[row];
- if(!p){['d','y','h','min'].forEach(function(f){var x=FIELDX[f][0]+6;
-   draw('timecircuits_digit_'+color+'_dot',x,y);draw('timecircuits_digit_'+color+'_dot',x+54,y);});return;}
- draw('timecircuits_digit_'+color+'_'+MONTHS[p.m-1],122,y);
+ var y=ROWY[row],dy=y+[2,-3,-1][row];
+ if(!p){['d','y','h','min'].forEach(function(f){var x=DIGITX[f];
+   draw('timecircuits_digit_'+color+'_dot',x,dy);draw('timecircuits_digit_'+color+'_dot',x+56,dy);});return;}
+ draw('timecircuits_digit_'+color+'_'+MONTHS[p.m-1],126,dy);
+ /* 24-hour display (Rodrigo's order): midnight 00, noon 12,
+    11 PM is 23 - no AM/PM needed to read the hour. Internal
+    parts stay h 1-12 + pm; only the drawn hour converts, and
+    the AM/PM dots below keep lighting as in the original. */
+ var h24=p.h%12+(p.pm?12:0);
  var vals={d:String(p.d).padStart(2,'0'),y:String(p.y).padStart(4,'0'),
-           h:String(p.h).padStart(2,'0'),min:String(p.min).padStart(2,'0')};
- ['d','y','h','min'].forEach(function(f){var x=FIELDX[f][0]+6;
-  for(var i=0;i<vals[f].length;i++)draw('timecircuits_digit_'+color+'_'+vals[f][i],x+i*54,y);});
- if(p.pm)draw('timecircuits_digit_'+color+'_ampmled',714,y+52);
- else draw('timecircuits_digit_'+color+'_ampmled',714,y+14);
- if(showSec&&Math.floor(t/500)%2===0){
-  var sec='timecircuits_digit_'+color+'_secleds';
-  if(IMG[sec])draw(sec,882,y+18);}
+           h:String(h24).padStart(2,'0'),min:String(p.min).padStart(2,'0')};
+ ['d','y','h','min'].forEach(function(f){var x=DIGITX[f];
+  for(var i=0;i<vals[f].length;i++)draw('timecircuits_digit_'+color+'_'+vals[f][i],x+i*56,dy);});
+ /* Socket centres measured on the plate (brown socket bbox):
+    AM/PM x731, AM y row+20/+18/+21, PM y row+76/+70/+74;
+    colon x891, dots row+~28/+55. Lit sprite alpha centre is
+    +11/+11 from its draw corner, secleds +11/+11.4 (23x52).
+    Previous seats sat 4px left and the PM dot up to 8px high,
+    socket shadow peeking out bottom-right. */
+ var amY=[9,7,10][row],pmY=[65,60,63][row];
+ if(p.pm)draw('timecircuits_digit_'+color+'_ampmled',720,y+pmY);
+ else draw('timecircuits_digit_'+color+'_ampmled',720,y+amY);
+ /* All three rows blink their colon together (reference video
+    AjOU_FNJLvI ~121-154s: DESTINATION, PRESENT and LAST all lit
+    in the same frame), each in its row's colour: destination
+    red, present green, last yellow. */
+ if(Math.floor(t/500)%2===0){
+  var secY=y+[18,15,16][row];
+  if(row===0){var red=redSecleds();
+   if(red)ctx.drawImage(red,880,secY,23,52);}
+  else{var sec='timecircuits_digit_'+(row===1?'green':'yellow')+'_secleds';
+   if(IMG[sec])draw(sec,880,secY,23,52);}}
+}
+/* No red_secleds sprite exists in the original, so the red colon
+   is the yellow_secleds sprite recoloured once into an offscreen
+   canvas: same shape, alpha and brightness gradient, channels
+   remapped from the yellow LED average (241,184,64) to the red
+   row's digit average (254,92,17) - R kept, G x0.47, B x0.25. */
+var redSecledsCache=null;
+function redSecleds(){
+ if(redSecledsCache)return redSecledsCache;
+ var im=IMG['timecircuits_digit_yellow_secleds'];
+ if(!im||!im.complete||!im.naturalWidth)return null;
+ var c=document.createElement('canvas');
+ c.width=im.naturalWidth;c.height=im.naturalHeight;
+ var g=c.getContext('2d');
+ try{
+  g.drawImage(im,0,0);
+  var id=g.getImageData(0,0,c.width,c.height),d=id.data;
+  for(var i=0;i<d.length;i+=4){
+   d[i+1]=Math.round(d[i+1]*0.47);
+   d[i+2]=Math.round(d[i+2]*0.25);}
+  g.putImageData(id,0,0);
+ }catch(e){
+  /* Pixel access refused (tainted canvas): hue-rotate the
+     yellow LED toward red instead - same sprite, same seat. */
+  g.clearRect(0,0,c.width,c.height);
+  try{g.filter='hue-rotate(-38deg) saturate(1.5)';}catch(e2){}
+  g.drawImage(im,0,0);
+ }
+ redSecledsCache=c;return c;
 }
 /* Time Circuits bigger, machine continued: on a landscape phone
    the 1140-wide plate cannot fill the width without cropping
@@ -1428,6 +1531,30 @@ function drawTcExtension(){
   });
  if(ext)ctx.drawImage(ext,vx,0,vw,768);
 }
+/* Lightning over the WHOLE Time Circuits plate. Each original
+   frame is 512x384 design px with the bolt occupying only a
+   narrow strip of it, so one frame stretched over 1140x855
+   left the plate's edges clean (~70% coverage, Rodrigo's
+   test). Instead the original frames tile the plate at near
+   natural size (560x420): 3 columns x 2 rows reaching past
+   every edge, each cell drawing three phase-offset frames
+   (0/+8/+16 of the 24-frame cycle, staggered per cell) with
+   alternate columns/rows mirrored, so at any instant bolts
+   cross all four corners and all three rows. */
+function drawTcLightning(t,alpha){
+ var lf=Math.floor(t/60)%24,cols=[-80,290,660],rows=[-40,348];
+ ctx.save();ctx.globalAlpha=alpha;
+ for(var r=0;r<2;r++)for(var c=0;c<3;c++){
+  var base=lf+(r*3+c)*3;
+  for(var p=0;p<3;p++){
+   var f=1+((base+p*8)%24);
+   ctx.save();
+   ctx.translate(cols[c]+(c%2?560:0),rows[r]+(r%2?420:0));
+   ctx.scale(c%2?-1:1,r%2?-1:1);
+   draw('timecircuits_lightning_'+f,0,0,560,420);
+   ctx.restore();}}
+ ctx.restore();
+}
 function drawTC(t){
  ctx.fillStyle='#000';ctx.fillRect(0,0,1140,768);
  var base=makeLayer('tc',1140,768,
@@ -1461,20 +1588,22 @@ function drawTC(t){
   drawRow('yellow',dep,2,false,t);
   ctx.globalAlpha=1;
  }
- draw(tcMode==='tc'?'timecircuits_tc_active':'timecircuits_ac_active',tcMode==='tc'?532:566,630);
+ draw(tcMode==='tc'?'timecircuits_tc_active':'timecircuits_ac_active',tcMode==='tc'?534:571,634);
  function led(x,on){if(!on)return;
   if(imgReady('timecircuits_digit_yellow_ampmled'))
-   draw('timecircuits_digit_yellow_ampmled',x-17,655,34,34);
+   draw('timecircuits_digit_yellow_ampmled',x-14,658,28,28);
   else{ctx.fillStyle='#ffbe28';ctx.beginPath();ctx.arc(x,672,11,0,7);ctx.fill();}}
  led(180,S.lightning.enabled);led(960,S.alarm.enabled);
  if(keypadOpen)drawKeypad(t);
  var glAge=performance.now()-glitchFlashT;
- if(traveling||glAge<380){var lf=1+Math.floor(t/60)%24;
-  ctx.globalAlpha=traveling?.85:Math.max(0,.8*(1-glAge/380));
-  draw('timecircuits_lightning_'+lf,0,0,1140,855);ctx.globalAlpha=1;}
+ if(traveling||glAge<380)
+  drawTcLightning(t,traveling?.8:Math.max(0,.75*(1-glAge/380)));
  /* Travel arrival flash across the panels (travelLighting):
-    same measured sequence, full screen. */
- if(traveling)drawFlash(travelT);
+    same measured sequence, full screen. The destination-arrival
+    mini travel runs the same sequence compressed 2x (full white
+    at ~2.6s, done ~2.95s) - a smaller travel, lightning frames
+    above included. */
+ if(traveling)drawFlash(traveling===2?travelT*2:travelT,tcFlashRect());
 }
 var edit=null; /* {field,buf:{},pm} */
 var keypadAnimT=0,keypadClosing=0,tcSwitchT=-9999,glitchFlashT=-9999;
@@ -1485,8 +1614,19 @@ function drawKeypad(t){
  var kx=316,ky=244,now=performance.now(),ease;
  if(keypadClosing){var pc=Math.min(1,(now-keypadClosing)/240);ease=1-pc*pc*pc;}
  else{var po=Math.min(1,(now-keypadAnimT)/340);ease=1-Math.pow(1-po,4);}
+ /* Original set mask covers the WHOLE 1140x768 plate: a black
+    gradient (alpha up to ~180) with transparent windows at the
+    top in the exact shape of the DESTINATION row's displays
+    (month/day/year/AM-PM/hour/colon/min), so opening the keypad
+    darkens everything behind/beside it and only the lit numbers
+    show through - destination bright above the keypad, present/
+    last glowing at the sides (reference video ~124-143s).
+    Drawing it at natural size in the centre (285,192, alpha .6)
+    darkened only a patch under the keypad and dimmed numbers
+    where it should not. Full-plate at full alpha; ease fades it
+    in/out with the keypad animation, no residual darkening. */
  if(imgReady('timecircuits_set_mask')){
-  ctx.globalAlpha=0.6*ease;draw('timecircuits_set_mask',285,192);ctx.globalAlpha=1;}
+  ctx.globalAlpha=ease;draw('timecircuits_set_mask',0,0,1140,768);ctx.globalAlpha=1;}
  ctx.save();
  ctx.translate(570,520);var ks=0.8+0.2*ease;ctx.scale(ks,ks);ctx.translate(-570,-520);
  ctx.globalAlpha=ease;
@@ -1494,16 +1634,24 @@ function drawKeypad(t){
  if(edit){var f=edit.field;var fx=FIELDX[f];
   draw('timecircuits_digit_red_dot',fx[0]+(fx[1]-fx[0])/2-30,ROWY[0]+6);}
  if(pressed&&pressed.indexOf('key_')===0){var k=pressed.slice(4);
-  var pos=keyPos(k);if(pos)draw('keypad_'+k+'_active',kx+pos[0]-55,ky+pos[1]-55);}
+  var pos=keyPos(k);if(pos)draw('keypad_'+k+'_active',kx+pos[0]-55,ky+pos[1]-55);
+  /* Original _enterLight: the round light above ENTER lights while
+     ENTER is held (keypadLayer keypadButtonDown/Up). */
+  if(k==='enter')draw('keypad_enterlt_active',kx+10,ky+251);}
  ctx.restore();ctx.globalAlpha=1;
 }
 function keyPos(k){
- var cols=[202,317,432],rows=[72,187,302,417];
+ /* Centres measured on keypad_bkndplate itself (template match of each
+    _active sprite against the plate): pitch ~110, not 115. The old
+    115 grid drew the pressed sprite up to 14px above its key, so the
+    key appeared to jump instead of sinking in place. */
+ var cols=[205,315,425],rows=[86,196,306,416];
  if(k>='1'&&k<='9'){var n=+k-1;return[cols[n%3],rows[Math.floor(n/3)]];}
  if(k==='0')return[cols[1],rows[3]];
  if(k==='delete')return[65,rows[0]];
  if(k==='reset')return[65,rows[1]];
- if(k==='enter'||k==='enterlt')return[65,rows[3]];
+ if(k==='enterlt')return[65,rows[2]];
+ if(k==='enter')return[65,rows[3]];
  return null;
 }
 var lastFrame=0,alarmCheckT=0,drawKey='',lastDrawAt=0;
@@ -1528,7 +1676,7 @@ function render(t){
     3rd rAF (~50ms) so each 0.05s idle pulse state is drawn once. */
  var key=scr+'|'+pressed+'|'+W+'x'+H+'|'+cv.width+'x'+cv.height;
  var active=holding||traveling||speed>0||smoke.length>0;
- var minGap=scr==='tc'?(keypadOpen||keypadClosing||performance.now()-tcSwitchT<450||performance.now()-glitchFlashT<400?16:(glitch?50:100)):(scr==='flux'&&!active?40:0);
+ var minGap=scr==='tc'?(traveling||keypadOpen||keypadClosing||performance.now()-tcSwitchT<450||performance.now()-glitchFlashT<400?16:(glitch?50:100)):(scr==='flux'&&!active?40:0);
  var still=(scr==='menu'||scr==='splash');
  if(alarmFiring&&(t-alarmFlashT)<6000)still=false;
  if((t-alarmArmFlashT)<500)still=false;
@@ -1560,18 +1708,22 @@ function render(t){
      are inaccessible - the fire sequence is the measured one. */
   var afAge=(t-alarmFlashT)/1000;
   if(alarmFiring&&afAge<6){
-   if(scr==='flux'||scr==='tc'){
+   if(scr==='tc')drawTcLightning(t,.85);
+   else if(scr==='flux'){
     var alf=1+Math.floor(t/42)%24;
     ctx.globalAlpha=.9;
-    draw((scr==='tc'?'timecircuits_lightning_':'main_lightning_')+alf,
-     VIS.x,VIS.y,VIS.w,VIS.h);
+    draw('main_lightning_'+alf,VIS.x,VIS.y,VIS.w,VIS.h);
     ctx.globalAlpha=1;}
-   drawFlash(afAge);
+   /* Still under the rotated Time Circuits transform here:
+      the flash rect must be plate space, not VIS, or it lands
+      as a blinking square in the middle of the plate. */
+   drawFlash(afAge,scr==='tc'?tcFlashRect():null);
   }
   var armAge=(t-alarmArmFlashT)/1000;
   if(armAge>=0&&armAge<0.45){
+   var armR=scr==='tc'?tcFlashRect():VIS;
    ctx.fillStyle='rgba(242,249,255,'+(0.34*(1-armAge/0.45))+')';
-   ctx.fillRect(VIS.x,VIS.y,VIS.w,VIS.h);}
+   ctx.fillRect(armR.x,armR.y,armR.w,armR.h);}
   /* Canvas now owns the screen: drop the HTML boot splash. Until the
      splash image / menu layer is really drawn, the boot layer stays,
      so there is never a black gap between the two. */
@@ -1593,7 +1745,22 @@ function update(dt,t){
  if(Math.abs(pTarget-plutLevel)<0.01)plutLevel=pTarget;
  if(Math.abs(fTarget-fusionLevel)<0.01)fusionLevel=fTarget;
  updateSmoke(dt);
- if(scr==='flux'||scr==='tc'){
+ if(traveling===2){
+  /* Destination-arrival mini travel (~2.95s): lightning + the
+     measured flash sequence compressed 2x in drawTC. The panels
+     swap inside the full-white peak (~2.62s), like the 88 MPH
+     travel swaps inside its longFlash: LAST DEPARTED becomes the
+     present from before the arrival, PRESENT becomes the
+     destination, DESTINATION stays as programmed. Runs to
+     completion even if the phone is turned mid-effect. */
+  travelT+=dt;
+  if(!miniSwapped&&travelT>=2.62){miniSwapped=true;
+   fadeOutKey('miniLightning',300);
+   S.departed=miniDeparted;
+   S.presentOffset=miniDestAt-Date.now();
+   save();play('timecircuits_refresh',{vol:.8});}
+  if(travelT>=2.95){traveling=0;travelT=0;}
+ }else if(scr==='flux'||scr==='tc'){
   if(traveling===1){
    travelT+=dt;
    /* 88 held with the Y lit through the pulse/short flashes and
@@ -1606,6 +1773,7 @@ function update(dt,t){
      if(S.part===2)S.mrfusionEmpty=true;
      S.departed=partsFromDate(presentDate());
      S.presentOffset=dateFromParts(effectiveDest()).getTime()-Date.now();
+     destArrivalAt=0; /* arrived by accelerating: no second arrival */
      save();
      if(S.part===1)vehicle('part1_deceltop',{vol:.7});
      else vehicle('part'+S.part+'_deceltt',{vol:.7});
@@ -1646,7 +1814,7 @@ function update(dt,t){
  if(holding&&speed>42)warmTravel();
  syncEmptyAlarm();
  alarmCheckT+=dt;
- if(alarmCheckT>0.5){alarmCheckT=0;checkAlarm();}
+ if(alarmCheckT>0.5){alarmCheckT=0;checkAlarm();checkDestArrival();}
 }
 function isEmpty(){return (S.part===1&&S.plutoniumEmpty)||(S.part===2&&S.mrfusionEmpty);}
 /* The beep at the end: in the original, setEmpty() plays part1_alarm /
@@ -1744,12 +1912,14 @@ cv.addEventListener('touchmove',function(e){e.preventDefault();},{passive:false}
    is vertical in client coordinates. */
 var gesture=null,holdArmTimer=0,holdArmCancelled=false;
 var tcPendingTimer=0,tcPendingPoint=null,suppressClickUntil=0;
+var tcKey=null,tcKeyActive=false,tcKeyDownAt=0;
 function cancelHoldArm(){if(holdArmTimer){clearTimeout(holdArmTimer);holdArmTimer=0;}}
 function cancelPending(){
  stopKeypadTone(0);
  cancelHoldArm();
  if(tcPendingTimer){clearTimeout(tcPendingTimer);tcPendingTimer=0;}
  tcPendingPoint=null;pressAction=null;pressed=null;
+ tcKey=null;tcKeyActive=false;
 }
 function closeKeypadSwipe(){
  if(tcMode==='alarm')save();
@@ -1827,6 +1997,13 @@ document.addEventListener('pointerdown',function(e){
   return;
  }
  if(scr==='tc'){
+  /* A key under the finger lights NOW, like the original. Only
+     non-key taps (open keypad, field, labels) wait out the 80ms
+     swipe arm; arming keys too meant a quick tap never drew the
+     pressed sprite at all. A rightward swipe still cancels the
+     key (cancelPending) and closes the keypad. */
+  var kk=keyAtPoint(p);
+  if(kk){keyDown(kk);return;}
   tcPendingPoint=p;
   if(tcPendingTimer)clearTimeout(tcPendingTimer);
   tcPendingTimer=setTimeout(function(){tcPendingTimer=0;
@@ -1854,6 +2031,14 @@ window.addEventListener('pointermove',function(e){
  }else if(Math.hypot(v.x,v.y)>48&&pressAction){
   pressed=null;pressAction=null;
  }
+ if(tcKey&&scr==='tc'){
+  var onKey=keyAtPoint(toDesign(e))===tcKey;
+  if(onKey!==tcKeyActive){
+   tcKeyActive=onKey;
+   pressed=onKey?'key_'+tcKey:null;
+   if(onKey)keyTone(tcKey);else stopKeypadTone(0);
+  }
+ }
 });
 /* A consumed panel swipe must not also click the row it started on. */
 document.addEventListener('click',function(e){
@@ -1870,6 +2055,17 @@ function releasePointer(e,cancelled){
   if(!cancelled&&scr==='flux'&&!holding&&!holdArmCancelled&&
      g&&performance.now()-g.t0>=25){
    startHold();endHold();holdPointerId=null;pressed=null;return;}
+ }
+ if(tcKey){
+  var kk2=tcKey,wasActive=tcKeyActive,dur=performance.now()-tcKeyDownAt;
+  tcKey=null;tcKeyActive=false;pressed=null;
+  if(!cancelled&&wasActive&&!(g&&g.cancelled)&&keypadOpen&&edit){
+   keyCommit(kk2);
+   if((kk2>='0'&&kk2<='9')||kk2==='enter')
+    stopKeypadTone(Math.max(0,180-dur));
+   else stopKeypadTone(0);
+  }else stopKeypadTone(0);
+  return;
  }
  if(tcPendingTimer){clearTimeout(tcPendingTimer);tcPendingTimer=0;
   if(!cancelled&&scr==='tc'&&tcPendingPoint&&!(g&&g.cancelled)){
@@ -1897,16 +2093,12 @@ function doReload(){
  save();
 }
 function tcDown(p){
- if(keypadClosing)return;
+ if(keypadClosing||traveling===2)return;
  if(keypadOpen){
   /* select field on destination row */
   if(p.y<250){var f=fieldAt(p.x);if(f){edit.field=f;edit.buf[f]='';playKeypadTone('beep',.6);}return;}
-  var kx=316,ky=244,lx=p.x-kx,ly=p.y-ky;
-  var keys=['1','2','3','4','5','6','7','8','9','0','delete','reset','enter'];
-  for(var i=0;i<keys.length;i++){var pos=keyPos(keys[i]);
-   if(Math.abs(lx-pos[0])<56&&Math.abs(ly-pos[1])<56){keyPress(keys[i]);return;}}
-  if(Math.abs(lx-65)<56&&Math.abs(ly-302)<56){ /* AM/PM target button */
-   edit.pm=!edit.pm;playKeypadTone('beep',.8);applyEdit();return;}
+  var kk3=keyAtPoint(p);
+  if(kk3){keyPress(kk3);return;}
   return;
  }
  if(inBox(p,300,630,540,710)){ /* TIME CIRCUITS label */
@@ -1916,7 +2108,7 @@ function tcDown(p){
   else{refreshPanels();showPanel('alarmPanel');}return;}
  if(inBox(p,95,635,175,710)){openLightning();return;}
  if(inBox(p,965,635,1045,710)){
-  if(tcMode==='alarm'){S.alarm.enabled=!S.alarm.enabled;save();play('tc_ac_switch');
+  if(tcMode==='alarm'){S.alarm.enabled=!S.alarm.enabled;S.alarm.snoozeUntil=0;S.alarm.targetAt=S.alarm.enabled?nextAlarmAt():0;save();play('tc_ac_switch');
    if(S.alarm.enabled){play('beep');alarmArmFlashT=performance.now();
     if(S.settings.vibration&&navigator.vibrate)navigator.vibrate(60);}}
   else switchTcMode('alarm');
@@ -1935,16 +2127,22 @@ function fieldAt(x){var fs=['m','d','y','h','min'];
 function openKeypad(field){
  keypadOpen=true;keypadClosing=0;keypadAnimT=performance.now();playKeypadTone('keypad_up',.9);
  var src=tcMode==='alarm'?alarmParts():S.dest;
- edit={field:field,pm:src.pm,vals:{m:src.m,d:src.d,y:src.y,h:src.h,min:src.min},buf:{}};
+ /* While editing, vals.h is the 24-hour value (0-23) exactly as
+    typed/shown; applyEdit converts back to internal h 1-12 + pm
+    (0->12 AM, 12->12 PM, 13->1 PM, 23->11 PM) so the alarm,
+    destination arrival and 88 MPH travel never see a 24h hour. */
+ edit={field:field,pm:src.pm,
+  vals:{m:src.m,d:src.d,y:src.y,h:src.h%12+(src.pm?12:0),min:src.min},buf:{}};
  applyEdit();
 }
 function applyEdit(){
  if(!edit)return;
  var v=edit.vals;
- if(tcMode==='alarm'){S.alarm.h=v.h;S.alarm.min=v.min;S.alarm.pm=edit.pm;}
+ var ih=v.h%12===0?12:v.h%12;edit.pm=v.h>=12;
+ if(tcMode==='alarm'){S.alarm.h=ih;S.alarm.min=v.min;S.alarm.pm=edit.pm;}
  /* destination row preview uses edit values via S.dest only on enter;
     for live preview temporarily store */
- editPreview={m:v.m,d:v.d,y:v.y,h:v.h,min:v.min,pm:edit.pm};
+ editPreview={m:v.m,d:v.d,y:v.y,h:ih,min:v.min,pm:edit.pm};
 }
 var editPreview=null;
 var _drawRow=drawRow;
@@ -1952,17 +2150,36 @@ drawRow=function(color,p,row,showSec,t){
  if(keypadOpen&&row===0&&editPreview)p=editPreview;
  _drawRow(color,p,row,showSec,t);
 };
+function keyAtPoint(p){
+ if(!keypadOpen||keypadClosing||!edit||p.y<250)return null;
+ var lx=p.x-316,ly=p.y-244;
+ var keys=['1','2','3','4','5','6','7','8','9','0','delete','reset','enterlt','enter'];
+ for(var i=0;i<keys.length;i++){var pos=keyPos(keys[i]);
+  if(Math.abs(lx-pos[0])<55&&Math.abs(ly-pos[1])<55)return keys[i];}
+ return null;
+}
+function keyTone(k){
+ if(k>='0'&&k<='9')playKeypadTone('keypad_'+k+'_tone');
+ else if(k==='enter')playKeypadTone('keypad_enter_tone');
+ else if(k==='enterlt')playKeypadTone('beep',.8);
+ else playKeypadTone('keypad_down',.9);
+}
+function keyDown(k){
+ tcKey=k;tcKeyActive=true;tcKeyDownAt=performance.now();
+ pressed='key_'+k;keyTone(k);
+}
 function keyPress(k){
- pressed='key_'+k;
+ pressed='key_'+k;keyTone(k);keyCommit(k);
+}
+function keyCommit(k){
  if(k>='0'&&k<='9'){
-  playKeypadTone('keypad_'+k+'_tone');
   var f=edit.field,maxLen=f==='y'?4:2;
   edit.buf[f]=(edit.buf[f]||'')+k;
   if(edit.buf[f].length>=maxLen){
    var val=parseInt(edit.buf[f],10);
    if(f==='m')val=Math.min(12,Math.max(1,val));
    if(f==='d')val=Math.min(31,Math.max(1,val));
-   if(f==='h')val=Math.min(12,Math.max(1,val));
+   if(f==='h')val=Math.min(23,val); /* HOUR typed in 24h: 00-23 */
    if(f==='min')val=Math.min(59,val);
    edit.vals[f]=val;edit.buf[f]='';
    var order=['m','d','y','h','min'],idx=order.indexOf(f);
@@ -1972,18 +2189,32 @@ function keyPress(k){
   }
   applyEdit();return;
  }
- if(k==='delete'){playKeypadTone('keypad_down',.9);edit.buf[edit.field]='';applyEdit();return;}
- if(k==='reset'){playKeypadTone('keypad_down',.9);
+ if(k==='delete'){edit.buf[edit.field]='';applyEdit();return;}
+ if(k==='enterlt'){ /* AM/PM target button: shown hour +-12 */
+  edit.vals.h=(edit.vals.h+12)%24;applyEdit();return;}
+ if(k==='reset'){
   var src=tcMode==='alarm'?{m:1,d:1,y:1985,h:7,min:0,pm:false}:clone(DEFAULTS.dest);
-  edit.vals={m:src.m,d:src.d,y:src.y,h:src.h,min:src.min};edit.pm=src.pm;edit.buf={};applyEdit();return;}
+  edit.vals={m:src.m,d:src.d,y:src.y,h:src.h%12+(src.pm?12:0),min:src.min};
+  edit.pm=src.pm;edit.buf={};applyEdit();return;}
  if(k==='enter'){
-  playKeypadTone('keypad_enter_tone');
   var v=edit.vals;
-  if(tcMode==='alarm'){S.alarm.h=v.h;S.alarm.min=v.min;S.alarm.pm=edit.pm;
+  /* Typed hour is 24h (0-23); store internal h 1-12 + pm. */
+  var ih=v.h%12===0?12:v.h%12,ipm=v.h>=12;
+  if(tcMode==='alarm'){S.alarm.h=ih;S.alarm.min=v.min;S.alarm.pm=ipm;
    if(!S.alarm.enabled)alarmArmFlashT=performance.now();
-   S.alarm.enabled=true;}
+   S.alarm.enabled=true;S.alarm.snoozeUntil=0;
+   /* He sets today's date +1 minute: honour the full entered
+      date/time when it is a near future instant, otherwise the
+      closest unreached occurrence of the entered hour/minute. */
+   var cand=new Date(v.y,v.m-1,v.d,v.h,v.min,0,0).getTime();
+   var nowMs=Date.now();
+   var closest=nextAlarmAt(true); /* also corrects S.alarm.pm */
+   if(cand>nowMs&&cand-nowMs<36*3600000&&cand<=closest){
+    S.alarm.pm=ipm;S.alarm.targetAt=cand;
+   }else S.alarm.targetAt=closest;}
   else{var dim=new Date(v.y,v.m,0).getDate();
-   S.dest={m:v.m,d:Math.min(v.d,dim),y:v.y,h:v.h,min:v.min,pm:edit.pm};glitch=false;}
+   S.dest={m:v.m,d:Math.min(v.d,dim),y:v.y,h:ih,min:v.min,pm:ipm};glitch=false;
+   armDestArrival();}
   save();keypadClosing=performance.now();
   setTimeout(function(){keypadOpen=false;keypadClosing=0;edit=null;editPreview=null;
    playKeypadTone('keypad_down',.9);play('timecircuits_refresh');},240);
@@ -1994,7 +2225,7 @@ function toggleGlitch(){
  /* Settings "1885 Glitch on Shake" off: shaking does nothing
     (unless a glitch is already active, which a shake still
     clears). Alarm mode never glitches. */
- if(tcMode==='alarm')return;
+ if(tcMode==='alarm'||traveling===2)return;
  if(!S.settings.glitch&&!glitch)return;
  glitch=!glitch;glitchFlashT=performance.now();
  if(glitch)play('timecircuits_glitch');else play('timecircuits_refresh');
@@ -2044,42 +2275,113 @@ window.addEventListener('devicemotion',function(e){
  }
  if(scr!=='tc'||keypadOpen||tcMode==='alarm')return;
  var mag=Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z);
+ var acc=e.acceleration,accMag=(acc&&acc.x!==null&&acc.x!==undefined)?
+  Math.sqrt(acc.x*acc.x+acc.y*acc.y+acc.z*acc.z):0;
  var now=Date.now();
  /* Hysteresis: one shake = one toggle. The detector re-arms
-    only once the phone settles (magnitude back near gravity),
-    so the tail of the same shake cannot toggle it back. */
- if(mag<14)shakeArmed=true;
- if(shakeArmed&&mag>25&&now-lastShake>1200){
+    only once the phone settles, so the tail of the same shake
+    cannot toggle it back. Thresholds a firm shake actually
+    reaches: the old gravity-included >25 needed a violent one. */
+ if(mag<14&&accMag<4)shakeArmed=true;
+ if(shakeArmed&&(mag>21||accMag>12)&&now-lastShake>1200){
   shakeArmed=false;lastShake=now;toggleGlitch();}
 });
 
+/* ---------- destination arrival ---------- */
+/* Arm only a near-future destination (+5s..+48h): a past date
+   (1985/2018) or one years away arms nothing and never fires on
+   open. Called on the Time Circuits ENTER and once at load, so a
+   saved destination still ahead arrives on its own. The 1885
+   glitch destination is in the past and is never armed (arming
+   reads S.dest only); while the glitch is showing, a due arrival
+   waits like it waits for the keypad/alarm mode. */
+function armDestArrival(){
+ var t=dateFromParts(S.dest).getTime(),dt=t-Date.now();
+ destArrivalAt=(dt>5000&&dt<48*3600000)?t:0;
+}
+function checkDestArrival(){
+ if(!destArrivalAt||traveling)return;
+ var now=Date.now();
+ if(now<destArrivalAt)return;
+ /* Due, but the plate is not showing the Time Circuits ready
+    (keypad open, alarm mode, glitch, another screen): fire as
+    soon as it is, within ~10 minutes; later than that, disarm
+    silently instead of travelling long after the moment. */
+ if(now-destArrivalAt>10*60000){destArrivalAt=0;return;}
+ if(scr!=='tc'||tcMode!=='tc'||keypadOpen||keypadClosing||
+    glitch||alarmFiring||panelOpen)return;
+ startMiniTravel();
+}
+function startMiniTravel(){
+ miniDestAt=destArrivalAt;destArrivalAt=0; /* disarm: no repeat */
+ miniDeparted=partsFromDate(presentDate());miniSwapped=false;
+ traveling=2;travelT=0;loadDeferred();unlockAudio();
+ /* Lightning sound for the WHOLE mini travel (~2.95s), audible
+    from the first frame to the end: the file is 7.8s (measured,
+    building through the first 3s), so loop:true covers any
+    shorter file and the keyed fade cuts it cleanly as the
+    effect ends instead of ringing on past the flashes. */
+ play('timetravel_lightning',{vol:.95,loop:true,key:'miniLightning'});
+ /* The fade is keyed to travelT in update (at the 2.62s swap),
+    not a wall-clock timer, so sound and flashes end together
+    even if frames dip. */
+ if(S.settings.vibration&&navigator.vibrate)
+  navigator.vibrate([120,60,240,60,160]);
+}
+
 /* ---------- alarm ---------- */
+function nextAlarmAt(closest){
+ var now=new Date();
+ function cand(pm,plus){
+  var h=S.alarm.h%12+(pm?12:0);
+  var t=new Date(now.getFullYear(),now.getMonth(),now.getDate()+plus,h,S.alarm.min,0,0);
+  return t.getTime();
+ }
+ if(closest){
+  /* Manual: the alarm chooses the closest unreached time. At
+     midnight a stale PM left from the evening would otherwise
+     push a 12:01 test to noon and look broken. */
+  var best=null;
+  [false,true].forEach(function(pm){[0,1].forEach(function(plus){
+   var t=cand(pm,plus);
+   if(t>now.getTime()&&(!best||t<best.t))best={t:t,pm:pm};
+  });});
+  if(best){S.alarm.pm=best.pm;return best.t;}
+ }
+ var t=cand(S.alarm.pm,0);
+ if(t<=now.getTime())t=cand(S.alarm.pm,1);
+ return t;
+}
 function checkAlarm(){
  if(!S.alarm.enabled||alarmFiring)return;
- var now=new Date();
- var target=null;
- if(S.alarm.snoozeUntil&&now.getTime()>=S.alarm.snoozeUntil){target=new Date(S.alarm.snoozeUntil);}
- else{
-  var h=S.alarm.h%12+(S.alarm.pm?12:0);
-  if(now.getHours()===h&&now.getMinutes()===S.alarm.min&&now.getSeconds()<2)
-   target=new Date(now.getFullYear(),now.getMonth(),now.getDate(),h,S.alarm.min);
+ var now=Date.now();
+ if(S.alarm.snoozeUntil){
+  if(now>=S.alarm.snoozeUntil)fireAlarm();
+  return;
  }
- if(!target)return;
- var key=target.toDateString()+target.getHours()+':'+target.getMinutes();
- if(key===lastAlarmCheck)return;lastAlarmCheck=key;
- fireAlarm();
+ /* Fire on the armed target instant, not only inside a 2-second
+    window at the top of the minute: a throttled frame or setting
+    the alarm inside its own minute used to miss it entirely. */
+ if(!S.alarm.targetAt){S.alarm.targetAt=nextAlarmAt();save();}
+ if(now>=S.alarm.targetAt){
+  if(now-S.alarm.targetAt<10*60000)fireAlarm();
+  else{S.alarm.targetAt=nextAlarmAt();save();}
+ }
 }
 function fireAlarm(){
  alarmFiring=true;alarmFlashT=performance.now();unlockAudio();
  loadDeferred();
- S.alarm.last=partsFromDate(new Date());S.alarm.snoozeUntil=0;save();
- document.getElementById('alarmClock').textContent=S.alarm.h+':'+String(S.alarm.min).padStart(2,'0')+(S.alarm.pm?' PM':' AM');
+ S.alarm.last=partsFromDate(new Date());S.alarm.snoozeUntil=0;S.alarm.targetAt=0;save();
+ document.getElementById('alarmClock').textContent=
+  String(S.alarm.h%12+(S.alarm.pm?12:0)).padStart(2,'0')+':'+
+  String(S.alarm.min).padStart(2,'0'); /* 24h overlay, no AM/PM */
  document.getElementById('alarmOverlay').classList.add('open');
  play(S.alarm.sound,{key:'alarm',loop:true});
  if(S.settings.vibration&&navigator.vibrate)navigator.vibrate([300,150,300,150,300]);
 }
 document.getElementById('alarmDismiss').addEventListener('click',function(){
  alarmFiring=false;stopKey('alarm');
+ if(S.alarm.enabled){S.alarm.targetAt=nextAlarmAt();save();}
  document.getElementById('alarmOverlay').classList.remove('open');});
 document.getElementById('alarmSnooze').addEventListener('click',function(){
  alarmFiring=false;stopKey('alarm');
@@ -2116,13 +2418,13 @@ function refreshPanels(){
   unlockAudio();S.settings[pair[1]]=!S.settings[pair[1]];save();play('beep',{vol:.6});refreshPanels();});
 });
 document.getElementById('alarmToggleRow').addEventListener('click',function(){
- unlockAudio();S.alarm.enabled=!S.alarm.enabled;save();play('tc_ac_switch');
+ unlockAudio();S.alarm.enabled=!S.alarm.enabled;S.alarm.snoozeUntil=0;S.alarm.targetAt=S.alarm.enabled?nextAlarmAt():0;save();play('tc_ac_switch');
  if(S.alarm.enabled)alarmArmFlashT=performance.now();refreshPanels();});
 document.getElementById('setResetTC').addEventListener('click',function(){
- unlockAudio();S.dest=clone(DEFAULTS.dest);S.departed=clone(DEFAULTS.departed);S.presentOffset=null;glitch=false;
+ unlockAudio();S.dest=clone(DEFAULTS.dest);S.departed=clone(DEFAULTS.departed);S.presentOffset=null;glitch=false;destArrivalAt=0;
  save();play('timecircuits_refresh');});
 document.getElementById('setDefaults').addEventListener('click',function(){
- unlockAudio();var keepPart=S.part;S=clone(DEFAULTS);S.part=keepPart;glitch=false;plutLevel=1;fusionLevel=1;save();play('beep');refreshPanels();});
+ unlockAudio();var keepPart=S.part;S=clone(DEFAULTS);S.part=keepPart;glitch=false;destArrivalAt=0;plutLevel=1;fusionLevel=1;save();play('beep');refreshPanels();});
 document.getElementById('setSnooze').addEventListener('change',function(e){S.settings.snooze=+e.target.value;save();});
 document.getElementById('setDistance').addEventListener('change',function(e){S.settings.distance=+e.target.value;save();});
 function openLightning(){
@@ -2144,6 +2446,7 @@ document.getElementById('lightningDone').addEventListener('click',function(){
 
 try{fit();}catch(e){}
 try{refreshPanels();showPanel(null);}catch(e){}
+armDestArrival(); /* saved near-future destination arrives on its own */
 requestAnimationFrame(render);
 /* Home-screen launches must never be trapped on a stale cached
    build (the v10 black tap-gate kept being served cache-first):

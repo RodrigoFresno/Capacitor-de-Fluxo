@@ -1898,7 +1898,10 @@ function toDesign(e){var r=cv.getBoundingClientRect();
 function inBox(p,x1,y1,x2,y2){return p.x>=x1&&p.x<=x2&&p.y>=y1&&p.y<=y2;}
 document.addEventListener('contextmenu',function(e){e.preventDefault();});
 document.addEventListener('gesturestart',function(e){e.preventDefault();});
-cv.addEventListener('touchstart',function(e){e.preventDefault();},{passive:false});
+/* No preventDefault on touchstart: canceling it suppresses the
+   compatibility click on iOS, and the click is the one gesture
+   that asks motion permission (requestMotion below). Scroll/zoom
+   are already off via touch-action:none + user-scalable=no. */
 cv.addEventListener('touchmove',function(e){e.preventDefault();},{passive:false});
 /* Swipe left->right = back, like the MENU button: Part -> menu,
    About/Extras/Settings/Alarm/Lightning panel -> closed, Time
@@ -1965,12 +1968,13 @@ document.addEventListener('pointerdown',function(e){
  if(gesture)return; /* one finger drives; ignore the rest */
  gesture={id:e.pointerId,x0:e.clientX,y0:e.clientY,
   t0:performance.now(),consumed:false,cancelled:false,panel:inPanel};
- if(inPanel){requestMotion();return;}
+ if(inPanel)return;
  e.preventDefault();
  var p=toDesign(e);pressed=null;pressAction=null;
- /* First tap anywhere unlocks audio (and asks motion permission);
-    no tap is ever required just to see the scr. */
- unlockAudio();requestMotion();
+ /* First tap anywhere unlocks audio; no tap is ever required just
+    to see the scr. Motion permission is NOT asked here: see the
+    click-only request below (requestMotion). */
+ unlockAudio();
  try{cv.setPointerCapture(e.pointerId);}catch(err){}
  if(scr==='splash'){
   if(splashShownAt&&performance.now()-splashShownAt>1600)goMenu();
@@ -2235,16 +2239,16 @@ function toggleGlitch(){
 var lastShake=0,shakeArmed=true;
 /* iOS gates BOTH sensor streams behind a permission prompt that must
    be requested from a user gesture, and Rodrigo's shake did nothing
-   because the prompt never appeared: the old code gave up after 3
-   attempts and stopped asking as soon as any sensor event arrived.
-   Now: ask ONCE per app opening, on the first gesture anywhere
-   (pointerdown/touchstart/click on the whole document, panels and
-   Time Circuits included). Granted: never ask again (iOS remembers
-   the site, and motionState stays 'granted'). Denied/dismissed: do
-   not nag on every tap - the next opening asks once more. If iOS
-   holds a saved denial for the origin the prompt will not reappear
-   at all; the detector below stays armed regardless, so freeing
-   Motion & Orientation in Safari settings makes shake work with no
+   because the prompt never appeared (v11: no prompt, and current iOS
+   has no Motion & Orientation toggle in Safari settings to free).
+   Ask ONCE per app opening, and ONLY synchronously inside a click
+   handler: asking on touchstart/pointerdown first consumed the one
+   attempt (motionAsked) outside the gesture iOS accepts, the request
+   was silently denied, and the click that followed never asked again.
+   Granted: never ask again (iOS remembers the site, and motionState
+   stays 'granted'). Denied/dismissed: do not nag on every tap - the
+   next opening asks once more. The detector below stays armed
+   regardless, so if permission is ever in hand shake works with no
    code change. */
 var motionState='unknown',motionInFlight=false,motionAsked=false;
 function requestMotion(){
@@ -2272,8 +2276,9 @@ function requestMotion(){
   motionInFlight=false;motionState='denied';
  });
 }
-/* Any first gesture counts, wherever it lands - not just the canvas. */
-document.addEventListener('touchstart',function(){requestMotion();},{passive:true});
+/* Click ONLY, wherever it lands (canvas, panels, Time Circuits) -
+   never touchstart/pointerdown, which burn the one attempt before
+   the valid click gesture arrives (see above). */
 document.addEventListener('click',function(){requestMotion();});
 window.addEventListener('devicemotion',function(e){
  var a=e.accelerationIncludingGravity;

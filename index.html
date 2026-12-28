@@ -2249,22 +2249,27 @@ var lastShake=0,shakeArmed=true;
 var motionState='unknown',motionInFlight=false,motionAsked=false;
 function requestMotion(){
  if(motionState==='granted'||motionInFlight||motionAsked)return;
- var reqs=[];
- try{
-  if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function')
-   reqs.push(DeviceOrientationEvent.requestPermission());
- }catch(e){}
+ /* ONE request only, never two in the same gesture: asking
+    DeviceOrientationEvent AND DeviceMotionEvent together made iOS
+    show NO prompt at all on Rodrigo's iPhone (v10: "nada, nenhum
+    botao de permitir"). The shake needs DeviceMotion, and turning
+    already works from viewport dimensions, so motion is the one
+    asked; orientation is only a fallback where the motion API has
+    no requestPermission. */
+ var req=null;
  try{
   if(window.DeviceMotionEvent&&typeof DeviceMotionEvent.requestPermission==='function')
-   reqs.push(DeviceMotionEvent.requestPermission());
- }catch(e){}
- if(!reqs.length){motionState='granted';return;}
+   req=DeviceMotionEvent.requestPermission();
+  else if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function')
+   req=DeviceOrientationEvent.requestPermission();
+ }catch(e){req=null;}
+ if(!req){motionState='granted';return;}
  motionAsked=true;motionInFlight=true;
- Promise.all(reqs.map(function(p){
-  return Promise.resolve(p).catch(function(){return 'denied';});
- })).then(function(res){
+ Promise.resolve(req).then(function(r){
   motionInFlight=false;
-  motionState=res.every(function(r){return r==='granted';})?'granted':'denied';
+  motionState=(r==='granted')?'granted':'denied';
+ },function(){
+  motionInFlight=false;motionState='denied';
  });
 }
 /* Any first gesture counts, wherever it lands - not just the canvas. */

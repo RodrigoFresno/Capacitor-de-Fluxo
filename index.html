@@ -348,12 +348,21 @@ function duckFlux(v){fluxVol=v;var h=playing.fluxloop;
 var scr='splash',tcMode='tc',keypadOpen=false,glitch=false,glitchSaved=null;
 /* The 1885 glitch (original manual: shaking the Time Circuits
    may cause unexpected behavior in the Destination Time
-   Circuit; shake again to restore). Destination locks to
-   JAN 01 1885 - the film's date - with the minutes failing/
-   spinning; Present and Last Departed stay intact. Traveling
-   with the glitch active really goes to 1885. */
-function GLITCH_DEST(t){
- return{m:1,d:1,y:1885,h:12,min:Math.floor(t/120)%60,pm:false};}
+   Circuit; shake again to restore). On the shake the
+   Destination fails/flickers for ~1.6s, then LOCKS stopped on
+   JAN 01 1885 00:00 (h 12 + AM draws 00 in the 24h display):
+   no minutes rolling forever and no periodic lightning after
+   the onset flash. Present and Last Departed stay intact.
+   Shake again restores the programmed destination, stopped.
+   Traveling with the glitch active really goes to 1885.
+   GLITCH_DEST takes the age since the shake in ms, never the
+   frame clock: keying the minutes off the frame clock made
+   them spin in an endless loop on Rodrigo's iPhone. */
+var GLITCH_FLICKER_MS=1600;
+function GLITCH_DEST(ageMs){
+ if(!(ageMs>=0)||ageMs>=GLITCH_FLICKER_MS)
+  return{m:1,d:1,y:1885,h:12,min:0,pm:false};
+ return{m:1,d:1,y:1885,h:12,min:Math.floor(ageMs/70)%60,pm:false};}
 function effectiveDest(){
  return glitch?{m:1,d:1,y:1885,h:12,min:0,pm:false}:S.dest;}
 var speed=0,holding=false,traveling=0,travelT=0,pressed=null,pressAction=null;
@@ -1574,16 +1583,19 @@ function drawTC(t){
  drawTcExtension();
  var dest,dep;
  if(tcMode==='alarm'){dest=alarmParts();dep=S.alarm.last;}
- else{dest=glitch?GLITCH_DEST(t):S.dest;dep=S.departed;}
+ else{dest=glitch?GLITCH_DEST(performance.now()-glitchFlashT):S.dest;dep=S.departed;}
  /* Mode switch refresh: panels blank, then reload (original effect). */
  var swAge=performance.now()-tcSwitchT;
  if(swAge>130){
   ctx.globalAlpha=swAge<420?Math.min(1,(swAge-130)/290):1;
-  /* Glitch onset: the destination display clears first, then
-     the failing JAN 01 1885 flickers in (blank one frame in
-     three); restoring blanks briefly and reloads clean. */
+  /* Glitch onset only: the destination display clears first,
+     then the failing JAN 01 1885 flickers in (blank one frame
+     in three) for GLITCH_FLICKER_MS and then stays lit and
+     locked at 00:00; restoring blanks briefly and reloads
+     clean. The blanking must never run while the glitch is
+     simply on - that was the endless blinking in his video. */
   var glRowAge=performance.now()-glitchFlashT;
-  if(glRowAge>240&&(tcMode==='alarm'||!glitch||Math.floor(t/90)%3!==0))
+  if(glRowAge>240&&(tcMode==='alarm'||!glitch||glRowAge>=GLITCH_FLICKER_MS||Math.floor(t/90)%3!==0))
    drawRow('red',dest,0,false,t);
   drawRow('green',partsFromDate(presentDate()),1,true,t);
   drawRow('yellow',dep,2,false,t);
@@ -1677,7 +1689,7 @@ function render(t){
     3rd rAF (~50ms) so each 0.05s idle pulse state is drawn once. */
  var key=scr+'|'+pressed+'|'+W+'x'+H+'|'+cv.width+'x'+cv.height;
  var active=holding||traveling||speed>0||smoke.length>0;
- var minGap=scr==='tc'?(traveling||keypadOpen||keypadClosing||performance.now()-tcSwitchT<450||performance.now()-glitchFlashT<400?16:(glitch?50:100)):(scr==='flux'&&!active?40:0);
+ var minGap=scr==='tc'?(traveling||keypadOpen||keypadClosing||performance.now()-tcSwitchT<450||performance.now()-glitchFlashT<400?16:((glitch&&performance.now()-glitchFlashT<GLITCH_FLICKER_MS)?50:100)):(scr==='flux'&&!active?40:0);
  var still=(scr==='menu'||scr==='splash');
  if(alarmFiring&&(t-alarmFlashT)<6000)still=false;
  if((t-alarmArmFlashT)<500)still=false;

@@ -174,6 +174,7 @@ var DEFAULTS={part:1,
  lightning:{enabled:false,label:''}};
 var S=clone(DEFAULTS);
 try{var saved=JSON.parse(localStorage.getItem('fluxCapacitorState')||'null');if(saved){S=Object.assign(clone(DEFAULTS),saved);S.alarm=Object.assign(clone(DEFAULTS.alarm),saved.alarm||{});S.settings=Object.assign(clone(DEFAULTS.settings),saved.settings||{});}}catch(e){}
+if(S.settings.glitch===undefined)S.settings.glitch=true; /* 1885 glitch defaults ON; only an explicit Settings OFF disables it */
 function save(){try{localStorage.setItem('fluxCapacitorState',JSON.stringify(S));}catch(e){}}
 
 /* ---------- images ---------- */
@@ -1964,7 +1965,7 @@ document.addEventListener('pointerdown',function(e){
  if(gesture)return; /* one finger drives; ignore the rest */
  gesture={id:e.pointerId,x0:e.clientX,y0:e.clientY,
   t0:performance.now(),consumed:false,cancelled:false,panel:inPanel};
- if(inPanel)return;
+ if(inPanel){requestMotion();return;}
  e.preventDefault();
  var p=toDesign(e);pressed=null;pressAction=null;
  /* First tap anywhere unlocks audio (and asks motion permission);
@@ -2226,20 +2227,28 @@ function toggleGlitch(){
     (unless a glitch is already active, which a shake still
     clears). Alarm mode never glitches. */
  if(tcMode==='alarm'||traveling===2)return;
- if(!S.settings.glitch&&!glitch)return;
+ if(S.settings.glitch===false&&!glitch)return; /* undefined = never chosen = on */
  glitch=!glitch;glitchFlashT=performance.now();
  if(glitch)play('timecircuits_glitch');else play('timecircuits_refresh');
  if(S.settings.vibration&&navigator.vibrate)navigator.vibrate(80);
 }
 var lastShake=0,shakeArmed=true;
 /* iOS gates BOTH sensor streams behind a permission prompt that must
-   be requested from a user gesture: ask for DeviceOrientation AND
-   DeviceMotion on the first tap (and retry a couple of times on later
-   taps if it did not take). sensorActive only turns on
-   when real events arrive. */
-var motionState='unknown',motionInFlight=false,motionAttempts=0;
+   be requested from a user gesture, and Rodrigo's shake did nothing
+   because the prompt never appeared: the old code gave up after 3
+   attempts and stopped asking as soon as any sensor event arrived.
+   Now: ask ONCE per app opening, on the first gesture anywhere
+   (pointerdown/touchstart/click on the whole document, panels and
+   Time Circuits included). Granted: never ask again (iOS remembers
+   the site, and motionState stays 'granted'). Denied/dismissed: do
+   not nag on every tap - the next opening asks once more. If iOS
+   holds a saved denial for the origin the prompt will not reappear
+   at all; the detector below stays armed regardless, so freeing
+   Motion & Orientation in Safari settings makes shake work with no
+   code change. */
+var motionState='unknown',motionInFlight=false,motionAsked=false;
 function requestMotion(){
- if(sensorActive||motionState==='granted'||motionInFlight||motionAttempts>=3)return;
+ if(motionState==='granted'||motionInFlight||motionAsked)return;
  var reqs=[];
  try{
   if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function')
@@ -2250,22 +2259,27 @@ function requestMotion(){
    reqs.push(DeviceMotionEvent.requestPermission());
  }catch(e){}
  if(!reqs.length){motionState='granted';return;}
- motionAttempts++;motionInFlight=true;
+ motionAsked=true;motionInFlight=true;
  Promise.all(reqs.map(function(p){
   return Promise.resolve(p).catch(function(){return 'denied';});
  })).then(function(res){
   motionInFlight=false;
-  motionState=res.indexOf('granted')>=0?'granted':'denied';
+  motionState=res.every(function(r){return r==='granted';})?'granted':'denied';
  });
 }
+/* Any first gesture counts, wherever it lands - not just the canvas. */
+document.addEventListener('touchstart',function(){requestMotion();},{passive:true});
+document.addEventListener('click',function(){requestMotion();});
 window.addEventListener('devicemotion',function(e){
  var a=e.accelerationIncludingGravity;
- if(!a||a.x===null||a.x===undefined)return;
- sensorActive=true;
+ var hasA=!!(a&&a.x!==null&&a.x!==undefined);
+ var rr0=e.rotationRate,hasRot=!!(rr0&&rr0.alpha!==null&&rr0.alpha!==undefined);
+ if(!hasA&&!hasRot)return; /* null-filled event (no sensor): not a grant */
+ sensorActive=true;motionState='granted'; /* real events: permission is in hand */
  /* Gravity fallback for turning: phone laid sideways puts gravity on
     the x axis, upright on y. Only when deviceorientation is silent,
     so the two paths never fight over the candidate. */
- if(performance.now()-lastOrientEventAt>1000){
+ if(hasA&&performance.now()-lastOrientEventAt>1000){
   var gx=a.x,gy=a.y,desired=null;
   if(Math.abs(gx)>6.2&&Math.abs(gx)>Math.abs(gy)*1.15)
    desired=gx>0?'land-1':'land1';
@@ -2274,16 +2288,21 @@ window.addEventListener('devicemotion',function(e){
   orientCandidate(desired);
  }
  if(scr!=='tc'||keypadOpen||tcMode==='alarm')return;
- var mag=Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z);
- var acc=e.acceleration,accMag=(acc&&acc.x!==null&&acc.x!==undefined)?
-  Math.sqrt(acc.x*acc.x+acc.y*acc.y+acc.z*acc.z):0;
+ var mag=hasA?Math.sqrt(a.x*a.x+a.y*a.y+a.z*a.z):0;
+ var acc=e.acceleration,hasAcc=!!(acc&&acc.x!==null&&acc.x!==undefined);
+ var accMag=hasAcc?Math.sqrt(acc.x*acc.x+acc.y*acc.y+acc.z*acc.z):0;
+ /* Some devices report no linear acceleration: a hard shake still
+    spins the phone, so rotationRate stands in only then. */
+ var rr=e.rotationRate,rotMag=(!hasAcc&&hasRot)?
+  Math.sqrt(rr.alpha*rr.alpha+rr.beta*rr.beta+rr.gamma*rr.gamma):0;
  var now=Date.now();
- /* Hysteresis: one shake = one toggle. The detector re-arms
-    only once the phone settles, so the tail of the same shake
-    cannot toggle it back. Thresholds a firm shake actually
-    reaches: the old gravity-included >25 needed a violent one. */
- if(mag<14&&accMag<4)shakeArmed=true;
- if(shakeArmed&&(mag>21||accMag>12)&&now-lastShake>1200){
+ /* Hysteresis: one shake = one toggle. The detector re-arms only
+    once the phone settles, so the tail of the same shake cannot
+    toggle it back. Thresholds a normal firm shake reaches: the
+    old mag>21/accMag>12 still needed a violent one on his iPhone
+    (gravity alone is ~9.8, resting mag ~9.8, weak wobble ~12). */
+ if(mag<13.5&&accMag<3&&rotMag<80)shakeArmed=true;
+ if(shakeArmed&&(mag>17||accMag>8||rotMag>250)&&now-lastShake>1000){
   shakeArmed=false;lastShake=now;toggleGlitch();}
 });
 
